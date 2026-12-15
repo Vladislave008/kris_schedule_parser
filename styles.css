@@ -209,6 +209,10 @@ h3 { font-size: 17px; letter-spacing: -.02em; line-height: 1.4; font-weight: 750
   backdrop-filter: blur(6px);
 }
 #todayBtn { padding: 0 18px; }
+#todayBtn[aria-pressed="true"] {
+  background: var(--primary);
+  color: var(--on-primary);
+}
 #prevWeekBtn svg { transform: rotate(180deg); }
 #calendarBar {
   touch-action: pan-y pinch-zoom;

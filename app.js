@@ -237,6 +237,7 @@
 
   function renderCalendar() {
     const today = todayISO();
+    todayBtn.setAttribute("aria-pressed", state.selectedDate === today);
     const selected = parseISO(state.selectedDate);
     const start = startOfWeek(selected);
     const month = selected.toLocaleDateString("ru-RU", { month: "long" });
