@@ -4,101 +4,151 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Расписание</title>
-  <meta name="theme-color" content="#ffffff">
+  <meta name="theme-color" content="#f5f4fb">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icon-192.png">
   <link rel="stylesheet" href="styles.css">
+  <script defer src="https://cdn.jsdelivr.net/pyodide/v314.0.6/full/pyodide.js"></script>
+  <script defer src="app.js"></script>
 </head>
 <body>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="refresh" viewBox="0 0 24 24"><path d="M21 4v6h-6M3 20v-6h6M4 9a8.5 8.5 0 0 1 15-3l2 4M3 14l2 4a8.5 8.5 0 0 0 15-3"/></symbol>
+    <symbol id="settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.3"/><path d="m9.7 3 1-1h2.6l1 1 .6 2 2 .9 2-.5 1.9 2.9-.8 2-.1 2.7 1 2-1.9 3.4-2.2-.4-2 1-.6 2-1 1h-2.5l-1-1-.6-2-2-1-2.1.4L3 15l1-2v-2l-1-2 2-3.5 2.2.5 2-1z"/></symbol>
+    <symbol id="calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18M8 15h2"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol id="person" viewBox="0 0 24 24"><circle cx="12" cy="7" r="4"/><path d="M4.5 21v-2a7.5 5 0 0 1 15 0v2"/></symbol>
+    <symbol id="pin" viewBox="0 0 24 24"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="3"/></symbol>
+    <symbol id="book" viewBox="0 0 24 24"><path d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14"/></symbol>
+    <symbol id="language" viewBox="0 0 24 24"><path d="M2 5h12M8 2v3m3 0q-1 8-9 12M5 9q2 4 6 6m1 6 5-12 5 12m-8-4h6"/></symbol>
+    <symbol id="sport" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M5 5l14 14M5 19 19 5M2 12q8 0 10 10m0-20q1 9 10 10"/></symbol>
+  </svg>
   <header class="app-header">
-    <h1 class="app-title">Расписание</h1>
-    <button id="todayBtn" class="today-btn" aria-label="Вернуться в текущий день" hidden>↻</button>
-    <button id="datePickBtn" class="icon-btn date-pick" aria-label="Выбрать дату">📅</button>
-    <button id="settingsBtn" class="icon-btn" aria-label="Настройки">⚙</button>
+    <svg class="brand" viewBox="0 0 42 42" aria-hidden="true">
+      <path fill="var(--primary)" d="m1 8 17 7 20-13-8 26-12 11-4-15Z"/>
+      <path fill="var(--ridge)" d="m1 8 13 16L38 2 18 15Z"/>
+      <path fill="var(--glow)" d="m17 23 21-21-13 19 16-1-11 8Z"/>
+      <path fill="var(--forest)" d="m17 23 13 5-12 11Z"/>
+    </svg>
+    <h1>Расписание</h1>
+    <button class="icon-btn disk-refresh" aria-label="Обновить с Яндекс Диска" title="Обновить с Яндекс Диска" disabled>
+      <svg><use href="#refresh"/></svg><span>Обновить</span>
+    </button>
+    <button id="settingsBtn" class="icon-btn" aria-label="Настройки"><svg><use href="#settings"/></svg></button>
   </header>
-
-  <!-- Календарный бар: текущая неделя + навигация -->
-  <div class="calendar-wrap">
-    <div class="cal-row">
-      <div class="week-nav">
-        <button id="prevWeekBtn" class="icon-btn week-btn" aria-label="Прошлая неделя">‹</button>
-        <div id="calendarBar" class="calendar-bar"></div>
-        <button id="nextWeekBtn" class="icon-btn week-btn" aria-label="Следующая неделя">›</button>
-      </div>
-    </div>
-    <div class="week-label" id="weekLabel"></div>
-  </div>
-
-  <!-- Переключатель групп (всегда доступен, запоминает выбор) -->
-  <div id="groupBar" class="group-bar" hidden></div>
-
-  <input type="date" id="dateInput" hidden>
-
-  <!-- Основная зона дня -->
-  <main id="dayView" class="day-view"></main>
-
-  <div class="empty-state" id="emptyState" hidden>
-    <div class="empty-icon">🗓</div>
-    <p>Расписание ещё не загружено</p>
-    <button id="emptyUploadBtn" class="btn btn-primary">Загрузить расписание</button>
-  </div>
-
-  <!-- Панель загрузки / статус Pyodide -->
-  <div id="bootOverlay" class="overlay">
-    <div class="boot-card">
-      <div class="spinner"></div>
-      <p id="bootText">Инициализация парсера…</p>
-    </div>
-  </div>
-
-  <!-- Боковое меню (группы) -->
-  <div id="menuOverlay" class="drawer-backdrop" hidden>
-    <aside class="drawer">
-      <h2>Группа</h2>
-      <div id="groupList" class="group-list"></div>
-      <p class="drawer-hint">Группы определяются автоматически из файлов.</p>
-      <button id="loadFileBtn" class="btn btn-primary btn-block">📥 Загрузить .xlsx</button>
-      <button id="clearAllBtn" class="btn btn-danger btn-block">Очистить расписание</button>
-      <button id="closeMenuBtn" class="btn btn-ghost btn-block">Закрыть</button>
-    </aside>
-  </div>
-
-  <input type="file" id="fileInput" accept=".xlsx,.xlsm,.xls" multiple hidden>
-
-  <!-- Настройки (тема / цвет) -->
-  <div id="settingsOverlay" class="settings-backdrop" hidden>
-    <div class="settings-panel">
-      <h2>Настройки</h2>
-      <div class="settings-tabs">
-        <button id="tabTheme" class="on">Тема</button>
-        <button id="tabColor">Цвет</button>
-      </div>
-      <div id="settingsTheme" class="settings-tab-body">
-        <div class="settings-row">
-          <label for="themeSwitch">Тёмная тема</label>
-          <label class="switch">
-            <input type="checkbox" id="themeSwitch">
-            <span class="slider"></span>
-          </label>
+  <section class="week" aria-label="Календарь">
+    <div class="panorama">
+      <svg class="landscape" viewBox="0 0 1000 180" aria-hidden="true" preserveAspectRatio="none">
+        <defs>
+          <linearGradient id="sky" x2="0" y2="1">
+            <stop stop-color="var(--sky)"/><stop offset=".78" stop-color="var(--glow)"/>
+          </linearGradient>
+          <linearGradient id="water" x2="0" y2="1">
+            <stop stop-color="var(--glow)"/><stop offset="1" stop-color="var(--ridge)"/>
+          </linearGradient>
+          <path id="pine" d="M0 0l-4 14 2-1-5 11 3-1-6 12 4-1-7 13h26L6 34l4 1-6-12 3 1-5-11 2 1Z"/>
+          <g id="grove">
+            <use href="#pine" y="9"/><use href="#pine" x="12" y="3"/>
+            <use href="#pine" x="21" y="14"/><use href="#pine" x="33"/>
+            <use href="#pine" x="44" y="18"/><use href="#pine" x="58" y="6"/>
+          </g>
+          <path id="roof" d="M-38 0Q-14-2 0-18Q14-2 38 0L43-3Q41 6 21 7H-21Q-41 6-43-3Z"/>
+          <path id="bird" d="M0 0q7-1 10 4 2-7 11-8-7 3-10 11Z"/>
+        </defs>
+        <path fill="url(#sky)" d="M0 0h1000v180H0z"/>
+        <circle fill="var(--sun)" cx="628" cy="82" r="44"/>
+        <g fill="var(--sun)" opacity=".66">
+          <path d="M310 65q14-5 54-6 22-15 56-7 15-2 28 6l86 6zm182 17 42-5 20-6 38 4 69 7zm256-44 68-5q25-14 55-5l41 10z"/>
+          <path d="M372 105l104-7 32 3 99 4zm-156-65 35-3 16-5 63 8z"/>
+        </g>
+        <path fill="var(--ridge)" opacity=".7" d="M0 117l53-13 81 16 46-6 58 14 35-8 21 3 75-28 17 6 31-15 89 32 64-23 69 21 70-12 95 8 110-26 86 15v79H0Z"/>
+        <path fill="var(--ridge)" d="M490 141q124-21 197-78l23-19 13 2 9-2q74 69 182 91z"/>
+        <path fill="var(--hill)" opacity=".7" d="M570 138l124-63-18 19 34-31-7 27 21-39 45 69-31-43 9 31-20-31-5 18-16-5-6 17-20 1-17 12z"/>
+        <path fill="var(--snow)" d="M647 91q32-20 63-47l13 2 9-2q21 21 62 47l-38-16 8 13-29-25 5 12-9-5-3 15-9-24-17 22 6-14-32 22 16-19z"/>
+        <path fill="var(--snow)" opacity=".52" d="M718 105l67-6 22 2 58-3-39 7zM499 121l93-6 12 2 43-1-60 6z"/>
+        <path fill="var(--hill)" d="M0 105q75 8 118 24l43-4 28 5 54-2 27 6 90-14 24 4 48-20 21 3 22-2 39 16 74 20-588 16zM674 146l93-23 31 1 38-17 22 1 41-16 22 5 79-35v90z"/>
+        <path fill="url(#water)" d="M0 141h1000v39H0z"/>
+        <path fill="var(--sun)" opacity=".8" d="M544 143h157l-90 3zm18 7 90-2 35 2-61 2zm41 6h66l-44 3zm-59 7h99l-34 2zm48 7h80l-23 2z"/>
+        <g class="silhouette" fill="var(--forest)">
+          <path d="M0 123q112-5 203 27l114 12 58 18H0zm327 24 105-20 47 7 66 14zM741 153l100-26 67 2 92-36v87H852l-33-10 62-6z"/>
+          <use href="#grove" transform="translate(392 110) scale(.6)"/>
+          <use href="#grove" transform="translate(428 118) scale(.47)"/>
+          <use href="#grove" transform="translate(810 104) scale(.75)"/>
+          <use href="#grove" transform="translate(897 80)"/>
+          <use href="#grove" transform="translate(950 50) scale(1.4)"/>
+          <g transform="translate(875 57)">
+            <path d="M-22 80V55h4V30h5V8H-2V-26h4V8h11v22h5v25h4v25Z"/>
+            <use href="#roof" transform="scale(.75)"/><use href="#roof" transform="translate(0 24) scale(.88)"/><use href="#roof" y="49"/>
+            <path stroke="var(--forest)" stroke-width="3" d="M-5-20H5M-4-24H4M-3-28H3M0-32V0M-26 62H26m-47-25h42M-18 14h36"/>
+            <path stroke="var(--glow)" stroke-width="5" stroke-dasharray="4 3" d="M-9 9H9M-12 33H12M-16 58H16"/>
+          </g>
+          <use href="#bird" transform="translate(471 42) rotate(12)"/>
+          <use href="#bird" transform="translate(505 32) scale(.7)"/>
+          <use href="#bird" transform="translate(513 52) scale(.52)"/>
+        </g>
+        <g fill="var(--near)">
+          <path d="M0 121l45 9 90 31 75 8 24 11H0zm1000-19-94 56-64 22h158z"/>
+          <use href="#grove" transform="translate(0 87) scale(1.4)"/><use href="#grove" transform="translate(84 127) scale(.85)"/>
+          <use href="#grove" transform="translate(935 80) scale(1.9)"/>
+          <use href="#grove" transform="translate(899 135) scale(.85)"/>
+        </g>
+      </svg>
+      <div class="week-controls">
+        <button id="datePickBtn" aria-label="Выбрать дату">
+          <span id="weekLabel"></span><svg><use href="#calendar"/></svg>
+        </button>
+        <input type="date" id="dateInput" tabindex="-1" aria-label="Дата">
+        <div class="week-nav">
+          <button id="prevWeekBtn" aria-label="Прошлая неделя"><svg><use href="#arrow"/></svg></button>
+          <button id="todayBtn">Сегодня</button>
+          <button id="nextWeekBtn" aria-label="Следующая неделя"><svg><use href="#arrow"/></svg></button>
         </div>
       </div>
-      <div id="settingsColor" class="settings-tab-body" hidden>
-        <p class="drawer-hint">Акцентный цвет приложения</p>
-        <div class="color-grid" id="colorGrid"></div>
-      </div>
-      <div class="settings-actions">
-        <button id="loadFileBtn2" class="btn btn-primary btn-block">📥 Загрузить .xlsx</button>
-        <button id="clearAllBtn2" class="btn btn-danger btn-block">Очистить расписание</button>
-      </div>
-      <button id="closeSettingsBtn" class="btn btn-ghost btn-block settings-close">Закрыть</button>
+    </div>
+    <div id="calendarBar"></div>
+  </section>
+  <main>
+    <div class="day-heading">
+      <h2 id="dayTitle"></h2>
+      <span id="lessonCount" hidden></span>
+      <div id="groupBar" hidden></div>
+    </div>
+    <div id="dayView"></div>
+    <div class="empty-state" id="emptyState" hidden>
+      <h2>Расписание ещё не загружено</h2>
+      <p class="disk-status" role="status"></p>
+      <button class="btn btn-primary disk-refresh" disabled>Загрузить с Яндекс Диска</button>
+      <button id="emptyUploadBtn" class="btn btn-ghost">Выбрать файл .xlsx</button>
+    </div>
+  </main>
+  <div id="bootOverlay" role="status">
+    <div class="boot-card">
+      <div class="spinner"></div>
+      <p id="bootText">Открываем расписание…</p>
     </div>
   </div>
-
-  <footer id="toast" class="toast" hidden></footer>
-
-  <script src="https://cdn.jsdelivr.net/pyodide/v314.0.6/full/pyodide.js"></script>
-  <script src="app.js"></script>
+  <input type="file" id="fileInput" accept=".xlsx,.xlsm,.xls" multiple hidden>
+  <dialog id="settingsOverlay" aria-labelledby="settingsTitle">
+    <div class="settings-panel">
+      <div class="row">
+        <h2 id="settingsTitle">Настройки</h2>
+        <button id="closeSettingsBtn" class="icon-btn" aria-label="Закрыть"><svg><use href="#close"/></svg></button>
+      </div>
+      <label class="row">Тёмная тема<input type="checkbox" id="themeSwitch"></label>
+      <div id="colorGrid" role="group" aria-label="Палитра"></div>
+      <hr>
+      <h3>Яндекс Диск</h3>
+      <p class="disk-status" role="status"></p>
+      <label class="row">Проверять каждый час<input id="autoRefresh" type="checkbox"></label>
+      <button class="btn btn-primary disk-refresh" disabled><svg><use href="#refresh"/></svg>Обновить с Яндекс Диска</button>
+      <button id="loadFileBtn2" class="btn btn-ghost">Выбрать файл .xlsx</button>
+      <button id="clearAllBtn2" class="btn btn-danger">Очистить расписание</button>
+      <div id="dialogToast"></div>
+    </div>
+  </dialog>
+  <footer id="toast" role="status" hidden></footer>
 </body>
 </html>

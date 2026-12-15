@@ -1,11 +1,13 @@
 /* Service Worker — кэш для офлайн-режима */
-const VERSION = "v1.3.0";
+const VERSION = "v1.4.0";
 const STATIC_CACHE = `schedule-static-${VERSION}`;
 const PYODIDE_CACHE = "schedule-pyodide-v1";
 const staticAssets = [
   "./",
   "./index.html",
   "./styles.css",
+  "./fonts/files/manrope-cyrillic-wght-normal.woff2",
+  "./fonts/files/manrope-latin-wght-normal.woff2",
   "./app.js",
   "./parser.py",
   "./manifest.webmanifest",
@@ -27,7 +29,7 @@ self.addEventListener("activate", (event) => {
     caches.keys().then((keys) =>
       Promise.all(
         keys
-          .filter((k) => k !== STATIC_CACHE && k !== PYODIDE_CACHE)
+          .filter((k) => k.startsWith("schedule-static-") && k !== STATIC_CACHE)
           .map((k) => caches.delete(k))
       )
     ).then(() => self.clients.claim())
@@ -53,6 +55,9 @@ self.addEventListener("fetch", (event) => {
     );
     return;
   }
+
+  // Не кэшируем метаданные Диска и временные ссылки на скачивание.
+  if (url.origin !== self.location.origin) return;
 
   // Локальные файлы: network-first (всегда свежее из dev), кэш как фолбэк офлайн.
   // Так правки parser.py / app.js сразу подхватываются, не застревая в кэше.

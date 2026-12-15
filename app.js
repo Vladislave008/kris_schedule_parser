@@ -2,16 +2,13 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "1.1.1";
-
   // ---------- Состояние ----------
   const state = {
     pyodide: null,
     parserReady: false,
     data: { days: {}, groups: [], files: [], updatedAt: null },
-    selectedGroup: null, // null = "Все группы" (не выбрана конкретная)
+    selectedGroup: null,
     selectedDate: null,  // ISO-дата
-    weekStart: null,     // ISO первого дня показываемой недели
   };
 
   // ---------- DOM ----------
@@ -29,14 +26,8 @@
   const bootOverlay = $("#bootOverlay");
   const bootText = $("#bootText");
   const fileInput = $("#fileInput");
-  const groupList = $("#groupList");
-  const drawerBackdrop = $("#menuOverlay");
   const settingsOverlay = $("#settingsOverlay");
   const themeSwitch = $("#themeSwitch");
-  const tabTheme = $("#tabTheme");
-  const tabColor = $("#tabColor");
-  const settingsTheme = $("#settingsTheme");
-  const settingsColor = $("#settingsColor");
   const colorGrid = $("#colorGrid");
   const toastEl = $("#toast");
 
@@ -122,8 +113,7 @@
     try {
       if (!window.loadPyodide) throw new Error("loadPyodide недоступен (нет сети?)");
 
-      showBoot("Загрузка Python (несколько МБ, один раз)…");
-      let pyodide = await withTimeout(
+      const pyodide = await withTimeout(
         loadPyodide({ indexURL: "https://cdn.jsdelivr.net/pyodide/v314.0.6/full/" }),
         120000,
         "загрузка Python-движка"
@@ -131,12 +121,10 @@
         throw new Error("Ошибка загрузки Python: " + (e && e.message));
       });
 
-      showBoot("Загрузка модуля парсинга…");
-      const resp = await fetch("parser.py?v=" + APP_VERSION, { cache: "no-store" });
+      const resp = await fetch("parser.py", { cache: "no-store" });
       if (!resp.ok) throw new Error("Не удалось скачать parser.py (" + resp.status + ")");
       const src = await resp.text();
 
-      showBoot("Компиляция парсера…");
       try {
         pyodide.runPython(src);
       } catch (e) {
@@ -150,8 +138,16 @@
       state.parserReady = true;
       hideBoot();
       console.log("Pyodide готов");
+      setBusy(false);
+      initDisk();
     } catch (e) {
       console.error(e);
+      if (Object.keys(state.data.days).length) {
+        const message = "Открыта сохранённая версия. Для обновления перезагрузите страницу при наличии сети";
+        diskStatus(message);
+        toast(message);
+        return;
+      }
       renderBootError(e && e.message ? e.message : String(e));
     }
   }
@@ -210,9 +206,12 @@
     // Объединение групп: сохраняем все найденные группы
     const groups = Array.from(new Set([...(state.data.groups || []), ...(newParsed.groups || [])]));
 
+    const disk = state.data.disk;
     state.data = {
       days: mergedDays,
       groups,
+      // При возврате к Диску заново сверяем данные после локального импорта.
+      disk: disk && { ...disk, hash: null, dates: disk.dates.filter(iso => !(iso in newDays)) },
       files: [...(state.data.files || []), filename],
       updatedAt: new Date().toISOString(),
     };
@@ -226,310 +225,322 @@
     return new Date(d.getFullYear(), d.getMonth(), d.getDate() - dow);
   }
 
-  function setWeekStart(iso) {
-    state.weekStart = isoOf(startOfWeek(parseISO(iso)));
-  }
-
   function renderCalendar() {
-    const today = todayISO();
-    const start = startOfWeek(parseISO(state.weekStart || state.selectedDate || today));
-    state.weekStart = isoOf(start);
-
-    calendarBar.innerHTML = "";
+    const selected = parseISO(state.selectedDate);
+    const start = startOfWeek(selected);
+    const month = selected.toLocaleDateString("ru-RU", { month: "long" });
+    weekLabel.textContent = month[0].toUpperCase() + month.slice(1) + " " + selected.getFullYear();
+    calendarBar.replaceChildren();
     for (let i = 0; i < 7; i++) {
       const d = addDays(start, i);
-      const dISO = isoOf(d);
+      const iso = isoOf(d);
+      const count = state.data.days[iso]?.[state.selectedGroup]?.length || 0;
       const chip = document.createElement("button");
       chip.className = "day-chip";
-      if (dISO === state.selectedDate) chip.classList.add("active");
-      if (dISO === today) chip.classList.add("today");
-      const dayData = state.data.days && state.data.days[dISO];
-      // подсвечиваем день, только если у выбранной группы в этот день есть пары
-      const group = state.selectedGroup;
-      const hasLessons = dayData && group && ((dayData[group] || []).length > 0);
-      if (hasLessons) chip.classList.add("has-lessons");
-      chip.innerHTML = `<span class="dow">${DAY_NAMES[d.getDay()]}</span>
-                        <span class="dnum">${d.getDate()}</span>
-                        <span class="dmon">${MONTHS[d.getMonth()].slice(0, 3)}</span>`;
-      chip.addEventListener("click", () => selectDate(dISO));
+      chip.setAttribute("aria-pressed", iso === state.selectedDate);
+      if (iso === todayISO()) chip.setAttribute("aria-current", "date");
+      if (count) chip.classList.add("has-lessons");
+      chip.setAttribute("aria-label", dateLabel(d) + ", " + countLabel(count));
+      chip.innerHTML = `<span>${DAY_NAMES[d.getDay()]}</span><strong>${d.getDate()}</strong><i></i>`;
+      chip.addEventListener("click", () => selectDate(iso));
       calendarBar.appendChild(chip);
     }
-
-    // подпись недели
-    const end = addDays(start, 6);
-    weekLabel.textContent = `${start.getDate()} ${MONTHS[start.getMonth()]} – ${end.getDate()} ${MONTHS[end.getMonth()]} ${end.getFullYear()}`;
-  }
-
-  function goPrevWeek() {
-    const ref = parseISO(state.weekStart || state.selectedDate || todayISO());
-    const prev = addDays(ref, -7);
-    setWeekStart(isoOf(prev));
-    if (!state.selectedDate) state.selectedDate = isoOf(prev);
-    renderCalendar();
-    updateTodayBar();
-  }
-  function goNextWeek() {
-    const ref = parseISO(state.weekStart || state.selectedDate || todayISO());
-    const next = addDays(ref, 7);
-    setWeekStart(isoOf(next));
-    if (!state.selectedDate) state.selectedDate = isoOf(next);
-    renderCalendar();
-    updateTodayBar();
   }
 
   function selectDate(iso) {
     state.selectedDate = iso;
-    setWeekStart(iso);
     renderCalendar();
     renderDay();
-    renderGroups();
-    updateTodayBar();
     savePrefs();
   }
 
-  function updateTodayBar() {
-    todayBtn.hidden = !state.selectedDate || state.selectedDate === todayISO();
+  function dateLabel(d) {
+    return `${DAY_NAMES_FULL[d.getDay()]}, ${d.getDate()} ${MONTHS[d.getMonth()]}`;
   }
 
-  // Короткое имя группы для отображения (бар с выбором группы не трогаем —
-  // там остаются полные названия из данных).
-  function displayGroupName(name) {
-    return String(name).replace(/языковая группа/gi, "группа");
+  function countLabel(n) {
+    const form = n % 100 >= 11 && n % 100 <= 14 ? "пар" :
+      n % 10 === 1 ? "пара" : [2, 3, 4].includes(n % 10) ? "пары" : "пар";
+    return n + " " + form;
   }
 
-  // ---------- Рендер дня ----------
   function renderDay() {
-    const iso = state.selectedDate || todayISO();
-    // если расписания вообще нет -> показываем большой empty-state
-    const hasAnyDay = state.data.days && Object.keys(state.data.days).length > 0;
-    emptyState.hidden = hasAnyDay;
-    if (!hasAnyDay) {
-      dayView.innerHTML = "";
-      return;
-    }
-    const dayData = (state.data.days && state.data.days[iso]) || {};
-    // пустым считаем день, когда у выбранной группы нет пар (то же, что "дня нет")
-    const hasLessons = !!(dayData && state.selectedGroup && (dayData[state.selectedGroup] || []).length);
+    const iso = state.selectedDate;
+    const day = state.data.days[iso];
+    const lessons = day?.[state.selectedGroup] || [];
+    const hasData = Object.keys(state.data.days).length > 0;
+    emptyState.hidden = hasData;
+    $(".day-heading").hidden = !hasData;
+    dayView.replaceChildren();
+    if (!hasData) return;
 
-    dayView.innerHTML = "";
-    if (!hasLessons) {
-      dayView.appendChild(buildEmptyDay());
-      return;
-    }
-
-    // Заголовок
-    const heading = document.createElement("div");
-    heading.className = "day-heading";
-    const d = parseISO(iso);
-    const h2 = document.createElement("h2");
-    h2.textContent = `${DAY_NAMES_FULL[d.getDay()]}, ${d.getDate()} ${MONTHS[d.getMonth()]}`;
-    heading.appendChild(h2);
-    if (state.selectedGroup) {
-      const tag = document.createElement("span");
-      tag.className = "group-tag";
-      tag.textContent = displayGroupName(state.selectedGroup);
-      heading.appendChild(tag);
-    }
-    dayView.appendChild(heading);
-
-    // Показываем только выбранную группу
-    renderGroupLessons(dayData, state.selectedGroup);
-  }
-
-  function renderGroupLessons(dayData, group) {
-    const lessons = (dayData && dayData[group]) || [];
+    $("#dayTitle").textContent = dateLabel(parseISO(iso));
+    $("#lessonCount").hidden = !lessons.length;
+    $("#lessonCount").textContent = countLabel(lessons.length);
     if (!lessons.length) {
-      const e = document.createElement("div");
-      e.className = "empty-day";
-      e.innerHTML = `<div class="icon">🕐</div>Занятий в этот день нет`;
-      dayView.appendChild(e);
+      const empty = document.createElement("p");
+      empty.className = "empty-state";
+      empty.textContent = day ? "В этот день пар нет" : "На эту дату нет данных в файле";
+      dayView.appendChild(empty);
       return;
     }
-    // сортируем по номеру пары
-    const sorted = lessons.slice().sort((a, b) => (a.num || 0) - (b.num || 0));
-    sorted.forEach((l) => {
-      const card = document.createElement("div");
-      card.className = "lesson-card";
-      card.innerHTML = `
-        <div class="lesson-top">
-          <span class="lesson-num">${l.num || "?"}</span>
-          ${l.time ? `<span class="lesson-time">${l.time.replace("-", " – ")}</span>` : ""}
+
+    const sorted = lessons.slice().sort((a, b) => a.num - b.num);
+    sorted.forEach(lesson => dayView.appendChild(lessonCard(lesson)));
+  }
+
+  // Разделяем только знакомые окончания. Свободный текст остаётся целиком.
+  function lessonDetails(text) {
+    const room = text.match(/\s+(\d{1,2}-\s*\d{1,4}[а-я]?)$/iu);
+    const body = room ? text.slice(0, room.index) : text;
+    const teacher = body.match(/\s+([А-ЯЁ][а-яё-]+\s+[А-ЯЁ]\.\s*[А-ЯЁ]\.)$/u);
+    const subject = teacher ? body.slice(0, teacher.index) : body;
+    const type = subject.match(/\s+\((ПЗ|ЛК)\)$/);
+    return {
+      name: (type ? subject.slice(0, type.index) : subject).replace(/\s*\/\s*/g, " / "),
+      room: room?.[1].replace(/\s/g, ""),
+      teacher: teacher?.[1],
+      type: type && (type[1] === "ПЗ" ? "Практика" : "Лекция"),
+    };
+  }
+
+  function lessonCard(lesson) {
+    const { name, room, teacher, type } = lessonDetails(lesson.text);
+    const icon = /атлетик|футбол|физкультур/i.test(name) ? "sport" :
+      /язык|лингвистик/i.test(name) ? "language" : "book";
+    const card = document.createElement("article");
+    card.className = "lesson-card " + icon;
+    card.innerHTML = `
+      <div class="time"><strong></strong><span></span></div>
+      <div class="timeline"></div>
+      <div class="lesson">
+        <div class="subject-icon"><svg><use href="#${icon}"/></svg></div>
+        <div class="lesson-info">
+          <h3 class="lesson-text"></h3>
+          <div class="details"></div>
         </div>
-        <div class="lesson-text"></div>`;
-      card.querySelector(".lesson-text").textContent = l.text;
-      dayView.appendChild(card);
-    });
+        <span class="number"></span>
+      </div>`;
+    const [start, end] = (lesson.time || "").split(/\s*[-–]\s*/);
+    card.querySelector(".time strong").textContent = start;
+    card.querySelector(".time span").textContent = end || "";
+    card.querySelector(".number").textContent = lesson.num + " пара";
+    card.querySelector("h3").textContent = name;
+    for (const [symbol, value] of [["person", teacher], ["pin", room], ["", type]]) {
+      if (!value) continue;
+      const detail = document.createElement("span");
+      if (symbol) detail.innerHTML = `<svg><use href="#${symbol}"/></svg>`;
+      detail.append(value);
+      card.querySelector(".details").append(detail);
+    }
+    return card;
   }
 
-  function buildEmptyDay() {
-    const d = document.createElement("div");
-    d.className = "empty-day";
-    const iso = state.selectedDate || todayISO();
-    const dd = parseISO(iso);
-    d.innerHTML = `<div class="icon">📭</div>
-                   <p>${DAY_NAMES_FULL[dd.getDay()]}, ${dd.getDate()} ${MONTHS[dd.getMonth()]}<br>
-                   <small>В этот день пар нет</small></p>`;
-    return d;
-  }
-
-  // ---------- Группы (бар под календарём, всегда активен) ----------
   function renderGroupBar() {
-    const groups = state.data.groups || [];
-    groupBar.innerHTML = "";
-    if (!groups.length) {
-      groupBar.hidden = true;
-      return;
-    }
-    groupBar.hidden = false;
-    // если выбор не существует среди групп или не выбран — по умолчанию первая группа
-    if (!state.selectedGroup || !groups.includes(state.selectedGroup)) {
-      state.selectedGroup = groups[0];
-    }
-
-    groups.forEach((g) => {
-      const c = document.createElement("button");
-      c.className = "group-chip" + (state.selectedGroup === g ? " on" : "");
-      c.textContent = g;
-      c.addEventListener("click", () => { state.selectedGroup = g; afterGroupChange(); });
-      groupBar.appendChild(c);
-    });
-  }
-
-  function afterGroupChange() {
-    renderGroupBar();
-    renderCalendar();
-    renderDay();
-    renderGroups();
-    savePrefs();
-  }
-
-  // ---------- Группы (меню) ----------
-  function renderGroups() {
-    groupList.innerHTML = "";
-    const groups = state.data.groups || [];
-    if (!groups.length) {
-      groupList.innerHTML = `<p class="drawer-hint">Пока нет групп. Загрузите файл расписания.</p>`;
-      return;
-    }
-    groups.forEach((g) => {
-      const item = document.createElement("div");
-      item.className = "group-item" + (state.selectedGroup === g ? " selected" : "");
-      item.innerHTML = `<span class="radio"></span><span>${g}</span>`;
-      item.addEventListener("click", () => {
-        state.selectedGroup = g;
-        renderGroupBar();
-        renderDay();
-        renderGroups();
+    const groups = state.data.groups;
+    groupBar.replaceChildren();
+    groupBar.hidden = !groups.length;
+    if (!groups.includes(state.selectedGroup)) state.selectedGroup = groups[0] || null;
+    for (const group of groups) {
+      const chip = document.createElement("button");
+      chip.textContent = group.replace(/^(\d+) языковая группа$/i, "$1 группа");
+      chip.title = group;
+      chip.setAttribute("aria-pressed", group === state.selectedGroup);
+      chip.addEventListener("click", () => {
+        state.selectedGroup = group;
+        renderAll();
         savePrefs();
-        openDrawer(false);
       });
-      groupList.appendChild(item);
-    });
+      groupBar.appendChild(chip);
+    }
   }
 
-  // ---------- Сохранение выбора ----------
   function savePrefs() {
     dbPut("prefs", { group: state.selectedGroup, date: state.selectedDate }).catch(() => {});
   }
 
-  // ---------- UI helpers ----------
   function renderAll() {
+    renderGroupBar();
     renderCalendar();
     renderDay();
-    renderGroupBar();
-    renderGroups();
-    updateTodayBar();
   }
 
-  function openDrawer(open) {
-    drawerBackdrop.hidden = !open;
-  }
-
-  // ---------- Выбор произвольной даты ----------
   function openDatePicker() {
-    dateInput.value = state.selectedDate || todayISO();
-    dateInput.showPicker ? dateInput.showPicker() : dateInput.click();
+    dateInput.value = state.selectedDate;
+    if (dateInput.showPicker) dateInput.showPicker();
+    else { dateInput.focus(); dateInput.click(); }
   }
 
-  function goToday() {
-    selectDate(todayISO());
-  }
-
-  // ---------- Настройки: тема и цвет ----------
-  const ACCENT_COLORS = [
-    { name: "Фиолетовый", value: "#6c5ce7" },
-    { name: "Синий", value: "#2f6fed" },
-    { name: "Бирюзовый", value: "#00b894" },
-    { name: "Зелёный", value: "#27ae60" },
-    { name: "Оранжевый", value: "#e67e22" },
-    { name: "Розовый", value: "#e84393" },
-    { name: "Красный", value: "#e74c3c" },
-  ];
+  const palettes = {
+    iris: "Ирис",
+    matcha: "Матча",
+    plum: "Умэ",
+    tide: "Прилив",
+    amber: "Янтарь",
+    blue: "Индиго",
+  };
 
   function applyTheme() {
-    const dark = localStorage.getItem("rc-theme") === "dark";
-    document.documentElement.setAttribute("data-theme", dark ? "dark" : "");
-    if (themeSwitch) themeSwitch.checked = dark;
-
-    // статус-бар браузера в цвет шапки приложения (следует за темой)
-    const tc = document.querySelector('meta[name="theme-color"]');
-    if (tc) tc.setAttribute("content", dark ? "#171a22" : "#ffffff");
-  }
-  function setTheme(mode) {
-    localStorage.setItem("rc-theme", mode);
-    applyTheme();
+    const root = document.documentElement;
+    themeSwitch.checked = localStorage.getItem("rc-theme") === "dark";
+    root.dataset.theme = themeSwitch.checked ? "dark" : "light";
+    const palette = localStorage.getItem("rc-palette");
+    root.dataset.palette = Object.hasOwn(palettes, palette) ? palette : "iris";
+    for (const swatch of colorGrid.children) {
+      swatch.setAttribute("aria-pressed", swatch.dataset.palette === root.dataset.palette);
+    }
+    $('meta[name="theme-color"]').content = getComputedStyle(document.body).backgroundColor;
   }
 
-  function applyAccent() {
-    const color = localStorage.getItem("rc-accent") || "#6c5ce7";
-    document.documentElement.style.setProperty("--primary", color);
-    // слегка затемняем для pressed-состояний
-    document.documentElement.style.setProperty("--primary-dark", color);
-  }
-  function setAccent(color) {
-    localStorage.setItem("rc-accent", color);
-    applyAccent();
-    renderColorGrid();
-  }
-
-  function renderColorGrid() {
-    const cur = localStorage.getItem("rc-accent") || "#6c5ce7";
-    colorGrid.innerHTML = "";
-    ACCENT_COLORS.forEach((c) => {
-      const sw = document.createElement("button");
-      sw.className = "color-swatch" + (c.value === cur ? " on" : "");
-      sw.style.background = c.value;
-      sw.title = c.name;
-      sw.addEventListener("click", () => setAccent(c.value));
-      colorGrid.appendChild(sw);
-    });
-  }
   function setupColorGrid() {
-    renderColorGrid();
-    // отметить цвет в сетке после установки
-  }
-
-  function showSettingsTab(tab) {
-    const theme = tab === "theme";
-    tabTheme.classList.toggle("on", theme);
-    tabColor.classList.toggle("on", !theme);
-    settingsTheme.hidden = !theme;
-    settingsColor.hidden = theme;
+    for (const [id, name] of Object.entries(palettes)) {
+      const swatch = document.createElement("button");
+      swatch.dataset.palette = id;
+      swatch.innerHTML = "<i></i>";
+      swatch.append(name);
+      swatch.addEventListener("click", () => {
+        localStorage.setItem("rc-palette", id);
+        applyTheme();
+      });
+      colorGrid.appendChild(swatch);
+    }
   }
 
   function openSettings() {
-    applyTheme();
-    applyAccent();
-    showSettingsTab("theme");
-    settingsOverlay.hidden = false;
+    settingsOverlay.showModal();
   }
 
   let toastTimer = null;
   function toast(msg) {
+    if (document.hidden) {
+      document.addEventListener("visibilitychange", () => toast(msg), { once: true });
+      return;
+    }
+    (settingsOverlay.open ? $("#dialogToast") : document.body).append(toastEl);
     toastEl.textContent = msg;
     toastEl.hidden = false;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { toastEl.hidden = true; }, 3200);
+    toastTimer = setTimeout(() => { toastEl.hidden = true; }, 5200);
+  }
+
+  // Ключ и путь из параметра url просмотрщика docs.yandex.ru.
+  const diskQuery = new URLSearchParams({
+    public_key: "LXa8eBokh2qnso+cD6TjxOuVRHJFA25/0ZsNDDWaP2qtfT9i6QCfQ/On0qYHxczVq/J6bpmRyOJonT3VoXnDag==",
+    path: "/45.03.02 Лингвистика Цифровая   лингвистика (английский язык + китайский или корейский языки)/3 курс.xlsx",
+  });
+  const autoRefresh = $("#autoRefresh");
+  const hour = 60 * 60 * 1000;
+  let busy = false;
+  let nextCheck = 0;
+
+  function setBusy(value) {
+    busy = value;
+    document.querySelectorAll(".disk-refresh, #loadFileBtn2, #emptyUploadBtn, #clearAllBtn2")
+      .forEach(button => { button.disabled = value; });
+  }
+
+  function diskStatus(message = "") {
+    const last = state.data.disk?.checkedAt;
+    const when = last ? "Проверено " + new Date(last).toLocaleString("ru-RU", {
+      day: "numeric", month: "short", hour: "2-digit", minute: "2-digit",
+    }) : "3 курс.xlsx";
+    document.querySelectorAll(".disk-status").forEach(el => {
+      el.textContent = [message, when].filter(Boolean).join(" · ");
+    });
+  }
+
+  async function diskRequest(url, format) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30000);
+    try {
+      const response = await fetch(url, {
+        cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer",
+        signal: controller.signal,
+      });
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      return await response[format]();
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function refreshDisk(manual = false) {
+    if (!state.parserReady || busy) return;
+    if (!manual && (!autoRefresh.checked || document.hidden || Date.now() < nextCheck)) return;
+    setBusy(true);
+    document.body.classList.add("checking");
+    diskStatus("Проверяем Яндекс Диск…");
+    try {
+      const meta = await diskRequest("https://cloud-api.yandex.ru/v1/disk/public/resources?" + diskQuery, "json");
+      if (!/^[a-f0-9]{64}$/i.test(meta.sha256) || !meta.file || meta.size > 10 * 1024 * 1024) {
+        throw new Error("Некорректные метаданные файла");
+      }
+      const previous = state.data.disk;
+      const changed = previous?.hash !== meta.sha256;
+      let next = { ...state.data };
+      if (changed) {
+        diskStatus("Загружаем расписание…");
+        const buffer = await diskRequest(meta.file, "arrayBuffer");
+        const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", buffer));
+        const hash = Array.from(digest, b => b.toString(16).padStart(2, "0")).join("");
+        if (hash !== meta.sha256) throw new Error("Контрольная сумма не совпадает");
+        const parsed = await parseFile(buffer);
+        if (!parsed.groups.length || !Object.values(parsed.days).some(day =>
+          Object.values(day).some(lessons => lessons.length))) {
+          throw new Error("В файле нет занятий");
+        }
+        // Заменяем предыдущую версию целиком, включая удалённые на Диске дни.
+        const days = { ...next.days };
+        for (const iso of previous?.dates || []) delete days[iso];
+        Object.assign(days, parsed.days);
+        const groups = [...new Set([...parsed.groups, ...Object.values(days).flatMap(Object.keys)])];
+        next = { days, groups, files: [...new Set([...next.files, meta.name])],
+          updatedAt: new Date().toISOString(), disk: { hash, dates: Object.keys(parsed.days) } };
+      }
+      next.disk = { ...next.disk, checkedAt: Date.now() };
+      await dbPut("data", next);
+      state.data = next;
+      nextCheck = next.disk.checkedAt + hour;
+      if (changed) renderAll();
+      const message = changed ? "Расписание обновлено. Файл актуален" : "Файл актуален, изменений нет";
+      diskStatus(message);
+      if (manual) toast(message);
+      else if (changed && previous?.hash) {
+        toast("Файл на Диске изменился. Расписание обновлено автоматически");
+      }
+    } catch (error) {
+      console.warn("Яндекс Диск:", error);
+      nextCheck = Date.now() + 5 * 60 * 1000;
+      const failure = "Не удалось проверить актуальность файла. Попробуйте позже";
+      diskStatus(failure);
+      if (manual) toast(failure);
+    } finally {
+      document.body.classList.remove("checking");
+      setBusy(false);
+    }
+  }
+
+  function setAutoRefresh(enabled) {
+    autoRefresh.checked = enabled;
+    localStorage.setItem("diskAuto", enabled ? "on" : "off");
+  }
+
+  function initDisk() {
+    const defaultOn = !!state.data.disk || state.data.files.every(name => name === "3 курс.xlsx");
+    autoRefresh.checked = (localStorage.getItem("diskAuto") ?? (defaultOn ? "on" : "off")) === "on";
+    // Каждый новый запуск проверяет файл сразу. Далее — раз в час.
+    nextCheck = 0;
+    diskStatus();
+    document.querySelectorAll(".disk-refresh").forEach(button =>
+      button.addEventListener("click", () => refreshDisk(true)));
+    autoRefresh.addEventListener("change", () => {
+      setAutoRefresh(autoRefresh.checked);
+      refreshDisk();
+    });
+    document.addEventListener("visibilitychange", () => refreshDisk());
+    window.addEventListener("online", () => { nextCheck = 0; refreshDisk(); });
+    setInterval(() => refreshDisk(), 60000);
+    refreshDisk();
   }
 
   // ---------- Загрузка файлов ----------
@@ -559,6 +570,9 @@
     }
     hideBoot();
     if (added) {
+      nextCheck = 0;
+      setAutoRefresh(false);
+      diskStatus("Автообновление выключено после ручной загрузки");
       await dbPut("data", state.data);
       // если выбранная дата не в диапазоне, выбираем сегодня
       state.selectedDate = state.selectedDate || todayISO();
@@ -569,46 +583,21 @@
 
   // ---------- Очистка ----------
   async function clearAll() {
+    setAutoRefresh(false);
     state.data = { days: {}, groups: [], files: [], updatedAt: null };
     state.selectedGroup = null;
     state.selectedDate = todayISO();
+    nextCheck = 0;
     await dbClear();
+    diskStatus();
     renderAll();
     toast("Расписание очищено");
   }
 
-  // ---------- PWA install ----------
-  let deferredPrompt = null;
-  window.addEventListener("beforeinstallprompt", (e) => {
-    e.preventDefault();
-    deferredPrompt = e;
-  });
-
   // ---------- Init ----------
-  // Однажды за версию чистим устаревшие SW-кэши, чтобы не цеплять старые
-  // копии parser.py / app.js. Отмечаем в localStorage факт очистки.
-  async function selfHeal() {
-    const marker = "healed-" + APP_VERSION;
-    try {
-      if (localStorage.getItem(marker) === "1") return;
-      if ("caches" in window) {
-        const keys = await caches.keys();
-        await Promise.all((keys || []).map((k) => {
-          if (k.indexOf("pyodide") >= 0) return; // Pyodide-рантайм оставляем
-          return caches.delete(k);
-        }));
-      }
-      localStorage.setItem(marker, "1");
-      console.log("selfHeal: старые кэши очищены");
-    } catch (e) {
-      console.warn("selfHeal skip", e);
-    }
-  }
-
   async function init() {
-    selfHeal();
+    setupColorGrid();
     applyTheme();
-    applyAccent();
     // restore data
     try {
       const saved = await dbGet("data");
@@ -618,6 +607,7 @@
           groups: saved.groups || [],
           files: saved.files || [],
           updatedAt: saved.updatedAt || null,
+          disk: saved.disk || null,
         };
       }
     } catch (e) { console.warn("DB restore fail", e); }
@@ -633,52 +623,53 @@
 
     state.selectedDate = state.selectedDate || todayISO();
     renderAll();
+    setBusy(true);
+    if (Object.keys(state.data.days).length) hideBoot();
     boot();
 
     // события
     $("#settingsBtn").addEventListener("click", openSettings);
-    $("#closeMenuBtn").addEventListener("click", () => openDrawer(false));
-    $("#clearAllBtn").addEventListener("click", async () => {
-      if (confirm("Очистить всё расписание?")) await clearAll();
-    });
-    $("#loadFileBtn").addEventListener("click", () => fileInput.click());
     $("#emptyUploadBtn").addEventListener("click", () => fileInput.click());
     fileInput.addEventListener("change", async (e) => {
-      await handleFiles(e.target.files);
-      fileInput.value = "";
+      if (busy) {
+        fileInput.value = "";
+        toast("Дождитесь обновления и выберите файл ещё раз");
+        return;
+      }
+      setBusy(true);
+      try {
+        await handleFiles(e.target.files);
+      } finally {
+        fileInput.value = "";
+        setBusy(false);
+      }
     });
 
     // навигация по неделям и выбор даты
-    prevWeekBtn.addEventListener("click", goPrevWeek);
-    nextWeekBtn.addEventListener("click", goNextWeek);
-    todayBtn.addEventListener("click", goToday);
+    prevWeekBtn.addEventListener("click", () => selectDate(isoOf(addDays(parseISO(state.selectedDate), -7))));
+    nextWeekBtn.addEventListener("click", () => selectDate(isoOf(addDays(parseISO(state.selectedDate), 7))));
+    todayBtn.addEventListener("click", () => selectDate(todayISO()));
     datePickBtn.addEventListener("click", openDatePicker);
     dateInput.addEventListener("change", () => {
       if (dateInput.value) selectDate(dateInput.value);
     });
 
     // настройки
-    $("#closeSettingsBtn").addEventListener("click", () => { settingsOverlay.hidden = true; });
-    $("#loadFileBtn2").addEventListener("click", () => { settingsOverlay.hidden = true; fileInput.click(); });
+    $("#closeSettingsBtn").addEventListener("click", () => { settingsOverlay.close(); });
+    $("#loadFileBtn2").addEventListener("click", () => { settingsOverlay.close(); fileInput.click(); });
     $("#clearAllBtn2").addEventListener("click", async () => {
       if (confirm("Очистить всё расписание?")) {
         await clearAll();
-        settingsOverlay.hidden = true;
+        settingsOverlay.close();
       }
     });
+    settingsOverlay.addEventListener("close", () => document.body.append(toastEl));
     settingsOverlay.addEventListener("click", (e) => {
-      if (e.target === settingsOverlay) settingsOverlay.hidden = true;
+      if (e.target === settingsOverlay) settingsOverlay.close();
     });
-    tabTheme.addEventListener("click", () => showSettingsTab("theme"));
-    tabColor.addEventListener("click", () => showSettingsTab("color"));
     themeSwitch.addEventListener("change", () => {
-      setTheme(themeSwitch.checked ? "dark" : "light");
-    });
-    setupColorGrid();
-
-    // нативные жесты закрытия дровера
-    drawerBackdrop.addEventListener("click", (e) => {
-      if (e.target === drawerBackdrop) openDrawer(false);
+      localStorage.setItem("rc-theme", themeSwitch.checked ? "dark" : "light");
+      applyTheme();
     });
 
     if ("serviceWorker" in navigator) {
