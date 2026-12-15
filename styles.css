@@ -211,6 +211,9 @@ h3 { font-size: 17px; letter-spacing: -.02em; line-height: 1.4; font-weight: 750
 #todayBtn { padding: 0 18px; }
 #prevWeekBtn svg { transform: rotate(180deg); }
 #calendarBar {
+  touch-action: pan-y pinch-zoom;
+  user-select: none;
+  -webkit-user-select: none;
   display: grid;
   grid-template-columns: repeat(7,minmax(0,1fr));
   padding: 14px 18px;
@@ -325,7 +328,28 @@ h3 { font-size: 17px; letter-spacing: -.02em; line-height: 1.4; font-weight: 750
 .details:not(:empty) { margin-top: 8px; }
 .details span { display: inline-flex; align-items: center; gap: 5px; }
 .details svg { width: 16px; height: 16px; }
-.number { color: var(--muted); margin-left: auto; line-height: 24px; }
+.lesson-status { display: flex; flex-direction: column; align-items: end; gap: 5px; margin-left: auto; }
+.number { color: var(--muted); line-height: 24px; }
+.live-label { display: none; }
+.lesson-card[aria-current="time"] .lesson {
+  background: color-mix(in srgb, var(--primary) 6%, var(--surface));
+  box-shadow: inset 0 0 0 2px var(--primary), var(--shadow);
+}
+.lesson-card[aria-current="time"] .time strong { color: var(--primary); }
+.lesson-card[aria-current="time"] .timeline::after {
+  background: var(--primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 20%, transparent);
+}
+.lesson-card[aria-current="time"] .live-label {
+  display: block;
+  padding: 4px 9px;
+  border-radius: 20px;
+  color: var(--on-primary);
+  background: var(--primary);
+  font-size: 12px;
+  font-weight: 750;
+  white-space: nowrap;
+}
 .empty-state { text-align: center; margin: 40px auto; max-width: 400px; }
 .empty-state p { margin: 14px 0; }
 
@@ -475,7 +499,8 @@ input[type="checkbox"]:checked::after { transform: translateX(18px); background:
   .lesson { display: grid; grid-template-columns: auto 1fr; align-items: center; padding: 14px; gap: 9px; }
   .subject-icon { width: 28px; height: 28px; border-radius: 9px; }
   .subject-icon svg { width: 18px; height: 18px; }
-  .number { grid-area: 1/2; margin: 0; color: var(--subject); }
+  .lesson-status { grid-area: 1/2; margin: 0; flex-direction: row; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+  .number { color: var(--subject); }
   .lesson-info { grid-column: 1/-1; }
   .lesson-text { font-size: 15px; }
   .details span:last-child:not(:has(svg)) { width: 100%; }

@@ -90,7 +90,17 @@
     const day = String(d.getDate()).padStart(2, "0");
     return `${y}-${m}-${day}`;
   }
-  function todayISO() { return isoOf(new Date()); }
+  const scheduleClock = new Intl.DateTimeFormat("ru-RU", {
+    timeZone: "Europe/Moscow", year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  });
+
+  function scheduleNow(now = new Date()) {
+    const parts = Object.fromEntries(scheduleClock.formatToParts(now).map(p => [p.type, p.value]));
+    return { date: `${parts.year}-${parts.month}-${parts.day}`, time: `${parts.hour}:${parts.minute}` };
+  }
+
+  function todayISO() { return scheduleNow().date; }
   function parseISO(iso) {
     const [y, m, d] = iso.split("-").map(Number);
     return new Date(y, m - 1, d);
@@ -226,6 +236,7 @@
   }
 
   function renderCalendar() {
+    const today = todayISO();
     const selected = parseISO(state.selectedDate);
     const start = startOfWeek(selected);
     const month = selected.toLocaleDateString("ru-RU", { month: "long" });
@@ -238,7 +249,7 @@
       const chip = document.createElement("button");
       chip.className = "day-chip";
       chip.setAttribute("aria-pressed", iso === state.selectedDate);
-      if (iso === todayISO()) chip.setAttribute("aria-current", "date");
+      if (iso === today) chip.setAttribute("aria-current", "date");
       if (count) chip.classList.add("has-lessons");
       chip.setAttribute("aria-label", dateLabel(d) + ", " + countLabel(count));
       chip.innerHTML = `<span>${DAY_NAMES[d.getDay()]}</span><strong>${d.getDate()}</strong><i></i>`;
@@ -252,6 +263,29 @@
     renderCalendar();
     renderDay();
     savePrefs();
+  }
+
+  function shiftWeek(direction) {
+    selectDate(isoOf(addDays(parseISO(state.selectedDate), direction * 7)));
+  }
+
+  function setupWeekSwipe() {
+    let start = null;
+    calendarBar.addEventListener("touchstart", event => {
+      start = event.touches.length === 1 ? event.touches[0] : null;
+    }, { passive: true });
+    calendarBar.addEventListener("touchcancel", () => { start = null; });
+    calendarBar.addEventListener("touchend", event => {
+      if (!start) return;
+      const end = event.changedTouches[0];
+      const dx = end.clientX - start.clientX;
+      const dy = end.clientY - start.clientY;
+      start = null;
+      if (Math.abs(dx) < 44 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+      // После свайпа не выбираем дату под пальцем вторым событием click.
+      if (event.cancelable) event.preventDefault();
+      shiftWeek(dx < 0 ? 1 : -1);
+    }, { passive: false });
   }
 
   function dateLabel(d) {
@@ -287,6 +321,35 @@
 
     const sorted = lessons.slice().sort((a, b) => a.num - b.num);
     sorted.forEach(lesson => dayView.appendChild(lessonCard(lesson)));
+    updateCurrentLesson();
+  }
+
+  function updateCurrentLesson(now = scheduleNow()) {
+    // Парсер нормализует обе границы до ЧЧ:ММ. Конец пары уже относится к перемене.
+    for (const card of dayView.querySelectorAll(".lesson-card")) {
+      const { start, end } = card.dataset;
+      const current = now.date === state.selectedDate && start <= now.time && now.time < end;
+      if (current) card.setAttribute("aria-current", "time");
+      else card.removeAttribute("aria-current");
+    }
+  }
+
+  function startLessonClock() {
+    let date = todayISO();
+    let timer;
+    function tick() {
+      clearTimeout(timer);
+      if (document.hidden) return;
+      const now = scheduleNow();
+      if (date !== now.date) {
+        date = now.date;
+        renderCalendar();
+      }
+      updateCurrentLesson(now);
+      timer = setTimeout(tick, 60000 - Date.now() % 60000);
+    }
+    document.addEventListener("visibilitychange", tick);
+    tick();
   }
 
   // Разделяем только знакомые окончания. Свободный текст остаётся целиком.
@@ -319,9 +382,16 @@
           <h3 class="lesson-text"></h3>
           <div class="details"></div>
         </div>
-        <span class="number"></span>
+        <div class="lesson-status">
+          <span class="number"></span>
+          <span class="live-label">Идёт сейчас</span>
+        </div>
       </div>`;
     const [start, end] = (lesson.time || "").split(/\s*[-–]\s*/);
+    if (start && end) {
+      card.dataset.start = start;
+      card.dataset.end = end;
+    }
     card.querySelector(".time strong").textContent = start;
     card.querySelector(".time span").textContent = end || "";
     card.querySelector(".number").textContent = lesson.num + " пара";
@@ -623,6 +693,7 @@
 
     state.selectedDate = state.selectedDate || todayISO();
     renderAll();
+    startLessonClock();
     setBusy(true);
     if (Object.keys(state.data.days).length) hideBoot();
     boot();
@@ -646,8 +717,9 @@
     });
 
     // навигация по неделям и выбор даты
-    prevWeekBtn.addEventListener("click", () => selectDate(isoOf(addDays(parseISO(state.selectedDate), -7))));
-    nextWeekBtn.addEventListener("click", () => selectDate(isoOf(addDays(parseISO(state.selectedDate), 7))));
+    setupWeekSwipe();
+    prevWeekBtn.addEventListener("click", () => shiftWeek(-1));
+    nextWeekBtn.addEventListener("click", () => shiftWeek(1));
     todayBtn.addEventListener("click", () => selectDate(todayISO()));
     datePickBtn.addEventListener("click", openDatePicker);
     dateInput.addEventListener("change", () => {

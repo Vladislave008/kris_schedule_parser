@@ -1,5 +1,5 @@
 /* Service Worker — кэш для офлайн-режима */
-const VERSION = "v1.4.0";
+const VERSION = "v1.4.1";
 const STATIC_CACHE = `schedule-static-${VERSION}`;
 const PYODIDE_CACHE = "schedule-pyodide-v1";
 const staticAssets = [
